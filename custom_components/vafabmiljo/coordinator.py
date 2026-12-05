@@ -15,7 +15,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import VafabMiljoAuthError, VafabMiljoClient, VafabMiljoError
+from .api import VafabMiljoAuthError, VafabMiljoClient, VafabMiljoConnectionError, VafabMiljoError
 from .const import (
     CONF_ADDRESS,
     CONF_MS_ACCESS,
@@ -37,6 +37,8 @@ from .minasidor import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+MAX_STALE_PICKUP_POLLS = 3  # consecutive polls the previous pickups are kept after a network error
 
 
 _DECIMAL_RE = re.compile(r"[+-]?[0-9]+")
@@ -185,6 +187,7 @@ class VafabMiljoCoordinator(DataUpdateCoordinator[VafabMiljoData]):
         self.invoice_notifier: Any = None
         self.reminders: Any = None  # reminders.VafabMiljoNotifier, set by __init__
         self._expiry_announced = False  # EVENT_LOGIN_EXPIRING once per login, not every refresh
+        self._pickup_failures = 0  # consecutive polls that kept the previous pickups after a network error
         # What the entry looked like when this coordinator was built, to tell a change that needs a reload
         # (options, a new panel login) from our own write of the renewed session below.
         self._options = dict(entry.options)
@@ -219,8 +222,18 @@ class VafabMiljoCoordinator(DataUpdateCoordinator[VafabMiljoData]):
     async def _async_update_data(self) -> VafabMiljoData:
         try:
             pickups = await self.client.list_next_pickup()
+        except VafabMiljoConnectionError as err:
+            # A short network outage (DNS, ...) must not make every entity unavailable until the next poll:
+            # the schedule is weeks ahead, so keep the last one for a few polls before giving up.
+            if self.data is None or self._pickup_failures >= MAX_STALE_PICKUP_POLLS:
+                raise UpdateFailed(f"Failed to fetch the pickup schedule: {err}") from err
+            self._pickup_failures += 1
+            _LOGGER.warning("Failed to fetch the pickup schedule, keeping the previous one: %s", err)
+            pickups = self.data.pickups
         except VafabMiljoError as err:
             raise UpdateFailed(f"Failed to fetch the pickup schedule: {err}") from err
+        else:
+            self._pickup_failures = 0
 
         try:
             # the app API without login: an auth error here says nothing about the Mina sidor login
