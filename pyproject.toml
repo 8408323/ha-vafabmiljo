@@ -13,7 +13,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=3.0.0",
-    "ruff>=0.17.5",
+    "ruff>=0.17.6",
     "voluptuous>=0.13.1",
     # Dev only: Home Assistant ships its own aiohttp. aioresponses 0.7.9 doesn't pass the
     # stream_writer that aiohttp >= 3.10 requires; tests/test_api.py patches that in.
