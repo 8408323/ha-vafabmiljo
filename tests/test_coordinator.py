@@ -64,6 +64,8 @@ def _app_client() -> AsyncMock:
 def _minasidor(*, expires_in: float = 7 * 24 * 3600, **overrides) -> AsyncMock:
     ms = AsyncMock()
     ms.refresh_expires = time.time() + expires_in
+    ms.refresh_cookie = "refresh-1"
+    ms.access_token = "access-1"
     ms.get_invoices.return_value = _INVOICES
     ms.get_buildings.return_value = _BUILDINGS
     ms.get_services.return_value = _SERVICES
@@ -260,6 +262,114 @@ async def test_a_login_about_to_run_out_warns_once():
     assert len(events) == 1
     assert events[0][1]["entry_id"] == "test_entry"
     assert events[0][1]["expires"] == issue["translation_placeholders"]["expires"]
+
+
+async def test_a_renewed_login_warns_again_before_it_runs_out_next_time():
+    ms = _minasidor(expires_in=24 * 3600)
+    coordinator = _make_coordinator(minasidor=ms)
+    await coordinator._async_update_data()
+    assert coordinator._expiry_announced
+
+    ms.refresh_expires = time.time() + 7 * 24 * 3600  # Mina sidor extended the login
+    await coordinator._async_update_data()
+    assert _EXPIRING_ISSUE not in coordinator.hass.data["_issues"]
+    assert not coordinator._expiry_announced
+
+    ms.refresh_expires = time.time() + 24 * 3600
+    await coordinator._async_update_data()
+    assert len([e for e in coordinator.hass.bus.fired if e[0] == EVENT_LOGIN_EXPIRING]) == 2
+
+
+async def test_a_login_the_server_accepts_again_clears_the_repair_after_it_was_raised():
+    ms = _minasidor(expires_in=-3600, get_invoices=AsyncMock(side_effect=VafabMiljoAuthError("refused")))
+    coordinator = _make_coordinator(minasidor=ms)
+    assert (await coordinator._async_update_data()).session_expired
+    assert _BANKID_ISSUE in coordinator.hass.data["_issues"]
+
+    ms.get_invoices = AsyncMock(return_value=_INVOICES)  # past the local deadline, but the server renewed it
+    ms.refresh_expires = time.time() + 7 * 24 * 3600
+    assert not (await coordinator._async_update_data()).session_expired
+    assert _BANKID_ISSUE not in coordinator.hass.data["_issues"]
+
+
+async def test_a_renewed_session_is_written_to_the_entry_without_a_reload():
+    ms = _minasidor()
+    coordinator = _make_coordinator(
+        minasidor=ms,
+        data={
+            "address": "Testgatan 1",
+            "minasidor_refresh": "refresh-1",
+            "minasidor_refresh_expires": 1.0,
+            "minasidor_access": "old",
+        },
+    )
+    updates = coordinator.hass.config_entries.updates
+
+    await coordinator._async_update_data()
+
+    assert len(updates) == 1
+    saved = coordinator.entry.data
+    assert (saved["minasidor_refresh"], saved["minasidor_refresh_expires"], saved["minasidor_access"]) == (
+        "refresh-1",
+        ms.refresh_expires,
+        "access-1",
+    )
+    assert saved["address"] == "Testgatan 1"
+    assert coordinator.needs_reload() is False  # the update listener leaves our own write alone
+
+    await coordinator._async_update_data()  # nothing changed: nothing written
+    assert len(updates) == 1
+
+    ms.refresh_cookie, ms.refresh_expires = "refresh-2", ms.refresh_expires + 3600  # rotated by Mina sidor
+    await coordinator._async_update_data()
+    assert len(updates) == 2
+    assert coordinator.entry.data["minasidor_refresh"] == "refresh-2"
+    assert coordinator.needs_reload() is False
+
+
+async def test_a_session_is_persisted_even_when_the_data_call_is_refused():
+    ms = _minasidor(get_invoices=AsyncMock(side_effect=VafabMiljoAuthError("expired")))
+    coordinator = _make_coordinator(minasidor=ms)
+
+    assert (await coordinator._async_update_data()).session_expired
+    assert coordinator.entry.data["minasidor_access"] == "access-1"
+
+
+async def test_a_new_panel_login_is_not_overwritten_and_needs_a_reload():
+    ms = _minasidor()
+    coordinator = _make_coordinator(
+        minasidor=ms, data={"address": "Testgatan 1", "minasidor_refresh": "refresh-1", "minasidor_access": "a"}
+    )
+    coordinator.entry.data = {
+        **coordinator.entry.data,
+        "minasidor_refresh": "panel-login",
+        "minasidor_access": "panel-access",
+    }
+
+    await coordinator._async_update_data()
+
+    assert coordinator.hass.config_entries.updates == []
+    assert coordinator.entry.data["minasidor_refresh"] == "panel-login"
+    assert coordinator.needs_reload() is True
+
+
+async def test_nothing_is_persisted_without_a_mina_sidor_login():
+    coordinator = _make_coordinator()
+    await coordinator._async_update_data()
+    coordinator._persist_session()
+    assert coordinator.hass.config_entries.updates == []
+    assert coordinator.needs_reload() is False
+
+
+def test_options_and_other_data_changes_need_a_reload():
+    coordinator = _make_coordinator(data={"address": "Testgatan 1", "minasidor_refresh": "r"})
+    assert coordinator.needs_reload() is False
+    coordinator.entry.options = {"scan_interval": 60}
+    assert coordinator.needs_reload() is True
+
+    coordinator = _make_coordinator(data={"address": "Testgatan 1", "minasidor_refresh": "r"})
+    coordinator.entry.data = {**coordinator.entry.data, "address": "Annangatan 9"}
+    assert coordinator.needs_reload() is True
 
 
 def test_order_item():

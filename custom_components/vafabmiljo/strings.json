@@ -117,7 +117,7 @@
     },
     "login_expiring": {
       "title": "VafabMiljö: the login runs out soon",
-      "description": "The login to VafabMiljö Mina sidor for **{address}** runs out on **{expires}** (it lasts 7 days and can't be extended). Log in again with BankID before then from the VafabMiljö panel (Learn more) → **Settings → Account** → **Log in again**, so invoices keep updating. The event `vafabmiljo_login_expiring` is fired as well, for a reminder on your phone."
+      "description": "The login to VafabMiljö Mina sidor for **{address}** runs out on **{expires}** (Mina sidor limits a login to about 7 days; the integration renews it whenever Mina sidor allows). Log in again with BankID before then from the VafabMiljö panel (Learn more) → **Settings → Account** → **Log in again**, so invoices keep updating. The event `vafabmiljo_login_expiring` is fired as well, for a reminder on your phone."
     }
   }
 }

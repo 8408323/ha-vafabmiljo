@@ -117,7 +117,7 @@
     },
     "login_expiring": {
       "title": "VafabMiljö: inloggningen går snart ut",
-      "description": "Inloggningen till VafabMiljö Mina sidor för **{address}** går ut **{expires}** (den gäller 7 dagar och kan inte förlängas). Logga in igen med BankID innan dess från VafabMiljö-panelen (Läs mer) → **Inställningar → Konto** → **Logga in igen**, så fortsätter fakturorna att uppdateras. Händelsen `vafabmiljo_login_expiring` skickas också, för en påminnelse i mobilen."
+      "description": "Inloggningen till VafabMiljö Mina sidor för **{address}** går ut **{expires}** (Mina sidor begränsar en inloggning till ungefär 7 dagar; integrationen förnyar den när Mina sidor tillåter det). Logga in igen med BankID innan dess från VafabMiljö-panelen (Läs mer) → **Inställningar → Konto** → **Logga in igen**, så fortsätter fakturorna att uppdateras. Händelsen `vafabmiljo_login_expiring` skickas också, för en påminnelse i mobilen."
     }
   }
 }

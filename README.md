@@ -120,9 +120,10 @@ The panel uses `bankid:///` on a computer, which is what BankID for desktop answ
 `redirect=null` means BankID doesn't send you anywhere afterwards. On Android it usually
 goes back to Home Assistant by itself; on iPhone, switch back yourself.
 
-**How long it lasts.** A Mina sidor login lasts **7 days** and can't be extended - that's
-Mina sidor's own limit (its refresh cookie). Within those 7 days the integration renews the
-15-minute access token by itself, also across restarts. Two days before the end it adds a
+**How long it lasts.** Mina sidor limits a login to about **7 days** (its refresh cookie).
+The integration renews the 15-minute access token by itself, also across restarts, and takes
+over a renewed refresh cookie whenever Mina sidor hands one out, so a login may last longer;
+the end date shown is the latest one Mina sidor has announced. Two days before the end it adds a
 **Settings → Repairs** warning, the panel shows a banner, and the event
 `vafabmiljo_login_expiring` is fired once (with `address` and `expires`), so you can send
 yourself a phone reminder and log in again with two taps.

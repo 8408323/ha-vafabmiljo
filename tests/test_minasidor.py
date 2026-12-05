@@ -317,13 +317,81 @@ async def test_client_refreshes_an_expiring_token_with_the_old_one(http):
         assert refresh_call[0].kwargs["json"] == {"accessToken": old}
 
 
-async def test_an_expired_login_is_refused_without_a_request(http):
+async def test_a_login_past_its_local_expiry_still_asks_the_server(http):
     client = _client(http, expires_in=-1)
     assert client.expired
+    fresh = _jwt(time.time() + 900)
     with aioresponses() as mocked:
+        mocked.post(REFRESH, payload={"token": fresh})
+        mocked.get(INVOICES, payload=[{"invoiceNr": 1}])
+        assert await client.get_invoices() == [{"invoiceNr": 1}]
+    assert client.access_token == fresh
+
+
+async def test_a_login_past_its_local_expiry_is_dead_when_the_server_refuses(http):
+    client = _client(http, expires_in=-1)
+    with aioresponses() as mocked:
+        mocked.post(REFRESH, status=401)
         with pytest.raises(VafabMiljoAuthError):
             await client.get_invoices()
-        assert mocked.requests == {}
+
+
+async def test_a_reissued_refresh_cookie_is_adopted(http, caplog):
+    caplog.set_level("DEBUG", logger=minasidor.__name__)
+    client = _client(http, expires_in=60)
+    new_expiry = "Sun, 06 Dec 2026 13:28:07 GMT"
+    with aioresponses() as mocked:
+        mocked.post(
+            REFRESH,
+            payload={"token": _jwt(time.time() + 900)},
+            headers={"Set-Cookie": f"refreshToken=refresh-2; expires={new_expiry}; path=/; secure; httponly"},
+        )
+        mocked.get(INVOICES, payload=[])
+        await client.get_invoices()
+    assert client.refresh_cookie == "refresh-2"
+    assert client.refresh_expires == _cookie_expiry({"expires": new_expiry})
+    assert "re-issued the refresh cookie: value changed" in caplog.text
+    assert "refresh-2" not in caplog.text and "refresh-1" not in caplog.text
+
+    # the adopted cookie is what the next refresh sends
+    client.access_token = None
+    with aioresponses() as mocked:
+        mocked.post(REFRESH, payload={"token": _jwt(time.time() + 900)})
+        mocked.get(INVOICES, payload=[])
+        await client.get_invoices()
+        (refresh_call,) = [c for k, c in mocked.requests.items() if k[0] == "POST"]
+        assert refresh_call[0].kwargs["headers"]["Cookie"] == "refreshToken=refresh-2"
+
+
+async def test_a_reissued_cookie_without_expiry_keeps_the_known_expiry(http, caplog):
+    caplog.set_level("DEBUG", logger=minasidor.__name__)
+    client = _client(http)
+    expiry = client.refresh_expires
+    with aioresponses() as mocked:
+        mocked.post(
+            REFRESH,
+            payload={"token": _jwt(time.time() + 900)},
+            headers={"Set-Cookie": "refreshToken=refresh-1; path=/"},
+        )
+        mocked.get(INVOICES, payload=[])
+        await client.get_invoices()
+    assert client.refresh_cookie == "refresh-1"
+    assert client.refresh_expires == expiry
+    assert "value unchanged, expiry moved by +0 s" in caplog.text
+
+
+async def test_a_refresh_without_a_cookie_changes_nothing(http, caplog):
+    caplog.set_level("DEBUG", logger=minasidor.__name__)
+    client = _client(http)
+    expiry = client.refresh_expires
+    with aioresponses() as mocked:
+        mocked.post(
+            REFRESH, payload={"token": _jwt(time.time() + 900)}, headers={"Set-Cookie": "refreshToken=; path=/"}
+        )
+        mocked.get(INVOICES, payload=[])
+        await client.get_invoices()
+    assert (client.refresh_cookie, client.refresh_expires) == ("refresh-1", expiry)
+    assert "sent no new refresh cookie" in caplog.text
 
 
 @pytest.mark.parametrize(

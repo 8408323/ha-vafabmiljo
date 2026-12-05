@@ -13,10 +13,11 @@ Login is BankID through Criipto (an OpenID Connect broker), driven headless:
 2. The pollUrl answers 202 while waiting (with the next animated `qrCode`), a 4xx text such as
    "Collect failed: startFailed" when the order died, and finally `{"targetUrl": ...}`.
 3. Following targetUrl ends at Mina sidor's callback, which sets the `refreshToken` cookie (HttpOnly,
-   valid 7 days, *not* extended by refreshing) and redirects to /signing-in?customerId=...&token=...
-   with a 15-minute JWT access token.
+   valid 7 days) and redirects to /signing-in?customerId=...&token=... with a 15-minute JWT access token.
 4. Data calls only need `Authorization: Bearer <token>`; POST /api/Authenticate/refresh-token with the
-   refreshToken cookie and {"accessToken": <last token, may be expired>} returns {"token": ...}.
+   refreshToken cookie and {"accessToken": <last token, may be expired>} returns {"token": ...}. If that
+   response re-issues the refreshToken cookie it is adopted (a browser would do the same), so the login
+   lasts as long as Mina sidor keeps renewing it; only a refused refresh means the login is dead.
 
 A QR order and a same-device order run side by side, so the panel can show the QR and a "BankID on this
 device" button at once; whichever is signed wins. A BankID QR order dies after about 30 seconds unless
@@ -28,6 +29,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -39,6 +41,8 @@ import segno
 from aiohttp import ClientError, ClientSession
 
 from .api import VafabMiljoAuthError, VafabMiljoError
+
+_LOGGER = logging.getLogger(__name__)
 
 MS_API = "https://minasidor.vafabmiljo.se/api/"
 # Criipto's page is built for browsers; a browser user agent keeps it from treating us differently.
@@ -219,11 +223,24 @@ class MinaSidorClient:
 
     @property
     def expired(self) -> bool:
+        """Whether the refresh cookie's own expiry has passed. Informational: only Mina sidor's answer to
+        a refresh says whether the login is dead (it may re-issue the cookie), so this never blocks one."""
         return time.time() >= self.refresh_expires
 
+    def _adopt_cookie(self, morsel: Any) -> None:
+        """Take over a refresh cookie Mina sidor re-issued with a refresh (a browser would too)."""
+        expires = self.refresh_expires
+        if morsel["expires"]:  # a cookie without an expiry keeps the one we know
+            expires = _cookie_expiry(morsel)
+        _LOGGER.debug(
+            "Mina sidor re-issued the refresh cookie: value %s, expiry moved by %+.0f s",
+            "changed" if morsel.value != self.refresh_cookie else "unchanged",
+            expires - self.refresh_expires,
+        )
+        self.refresh_cookie = morsel.value
+        self.refresh_expires = expires
+
     async def _refresh(self) -> None:
-        if self.expired:
-            raise VafabMiljoAuthError("The Mina sidor login has expired")
         try:
             async with self._http.post(
                 MS_API + "Authenticate/refresh-token",
@@ -235,12 +252,17 @@ class MinaSidorClient:
                 if resp.status != 200:
                     raise VafabMiljoError(f"Mina sidor refresh returned HTTP {resp.status}")
                 body = await resp.json(content_type=None)
+                morsel = resp.cookies.get(REFRESH_COOKIE)
         except ClientError as err:
             raise VafabMiljoError("Failed to reach Mina sidor") from err
         token = body.get("token") if isinstance(body, dict) else None
         if not token:
             raise VafabMiljoError("Mina sidor refresh returned no token")
         self.access_token = token
+        if morsel is not None and morsel.value:
+            self._adopt_cookie(morsel)
+        else:
+            _LOGGER.debug("Mina sidor's refresh sent no new refresh cookie")
 
     async def _request(self, path: str, params: dict[str, Any] | None = None, *, raw: bool = False) -> Any:
         if jwt_expiry(self.access_token) - _ACCESS_TOKEN_MARGIN <= time.time():
