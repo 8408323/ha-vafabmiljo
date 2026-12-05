@@ -87,7 +87,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     # The scan-interval option only takes effect on the coordinator at
     # construction time, so a change needs a full reload to apply. So does a
-    # new Mina sidor login saved by the panel.
+    # new Mina sidor login saved by the panel. The coordinator also writes the renewed Mina sidor session
+    # (refresh cookie, expiry, access token) to the entry on its own; that must not reload it.
+    coordinator = getattr(entry, "runtime_data", None)
+    if isinstance(coordinator, VafabMiljoCoordinator) and not coordinator.needs_reload():
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 

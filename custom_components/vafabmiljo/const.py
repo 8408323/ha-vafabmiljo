@@ -68,8 +68,8 @@ PENDING_POLL_TIMEOUT = 30
 BANKID_POLL_INTERVAL = 2
 BANKID_POLL_TIMEOUT = 300
 
-# The Mina sidor login (minasidor.py): its refresh cookie runs out 7 days after the BankID login and
-# isn't extended by using it, so warn this long before (a repair and EVENT_LOGIN_EXPIRING).
+# The Mina sidor login (minasidor.py): its refresh cookie runs out 7 days after the BankID login unless
+# Mina sidor re-issues it when it is used, so warn this long before (a repair and EVENT_LOGIN_EXPIRING).
 LOGIN_EXPIRY_WARNING_SECONDS = 2 * 24 * 3600
 
 # Options-flow key: user-configurable poll interval, in minutes.

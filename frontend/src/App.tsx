@@ -68,7 +68,7 @@ function dueText(i: Invoice, t: T, locale: string) {
   return n === 0 ? t.due_today : n === 1 ? t.due_tomorrow : t.due_in.replace("{n}", String(n));
 }
 
-// The Mina sidor login lasts 7 days and can't be extended; the "BankID connected" sensor carries when it runs out.
+// Mina sidor limits a login to about 7 days, renewed whenever it allows; the "BankID connected" sensor carries when it runs out.
 type LoginState = "none" | "ok" | "expiring" | "expired" | "unknown";
 type LoginInfo = { state: LoginState; days: number | null; until: string };
 function loginInfo(a: Addr | undefined, locale: string): LoginInfo {

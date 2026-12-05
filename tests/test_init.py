@@ -222,6 +222,41 @@ async def test_an_options_change_still_reloads():
     hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
 
 
+async def test_persisting_the_renewed_session_does_not_reload():
+    from vafabmiljo.const import CONF_MS_ACCESS, CONF_MS_REFRESH, CONF_MS_REFRESH_EXPIRES
+    from vafabmiljo.minasidor import MinaSidorClient
+
+    hass = HomeAssistant()  # its config_entries records async_update_entry calls
+    hass.config_entries.async_reload = AsyncMock()
+    entry = _entry()
+    entry.data = {**entry.data, CONF_MS_REFRESH: "r1", CONF_MS_REFRESH_EXPIRES: 1.0, CONF_MS_ACCESS: "a1"}
+    ms = MinaSidorClient(object(), "r1", 1.0, "a1")
+    coordinator = entry.runtime_data = VafabMiljoCoordinator(hass, entry, AsyncMock(), ms)
+
+    ms.refresh_cookie, ms.refresh_expires, ms.access_token = "r2", 2.0, "a2"  # a refresh renewed the session
+    coordinator._persist_session()
+    assert entry.data[CONF_MS_REFRESH] == "r2"
+    assert len(hass.config_entries.updates) == 1
+
+    await _async_reload_entry(hass, entry)  # the update listener, run for that very update
+    hass.config_entries.async_reload.assert_not_awaited()
+
+
+async def test_a_new_panel_login_still_reloads():
+    from vafabmiljo.const import CONF_MS_REFRESH
+    from vafabmiljo.minasidor import MinaSidorClient
+
+    hass = _hass()
+    entry = _entry()
+    entry.data = {**entry.data, CONF_MS_REFRESH: "r1"}
+    entry.runtime_data = VafabMiljoCoordinator(hass, entry, AsyncMock(), MinaSidorClient(object(), "r1", 1.0, None))
+    entry.data = {**entry.data, CONF_MS_REFRESH: "from-the-panel"}  # what PanelLogin._save writes
+
+    await _async_reload_entry(hass, entry)
+
+    hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
+
+
 async def _setup(monkeypatch, data):
     from vafabmiljo.coordinator import VafabMiljoData
 

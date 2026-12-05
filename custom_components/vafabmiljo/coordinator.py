@@ -18,6 +18,9 @@ from homeassistant.util import dt as dt_util
 from .api import VafabMiljoAuthError, VafabMiljoClient, VafabMiljoError
 from .const import (
     CONF_ADDRESS,
+    CONF_MS_ACCESS,
+    CONF_MS_REFRESH,
+    CONF_MS_REFRESH_EXPIRES,
     CONF_SCAN_INTERVAL,
     CONF_SESSION_COOKIE,
     DEFAULT_SCAN_INTERVAL_MINUTES,
@@ -64,6 +67,11 @@ def _as_invoice_id(value: Any) -> int | None:
                 # decodes ids read back from storage, during entry setup.
                 return None
     return None
+
+
+def _without_session(data: Any) -> dict[str, Any]:
+    """The entry's data minus what the coordinator renews by itself."""
+    return {k: v for k, v in data.items() if k not in (CONF_MS_REFRESH, CONF_MS_REFRESH_EXPIRES, CONF_MS_ACCESS)}
 
 
 def bankid_issue_id(entry_id: str) -> str:
@@ -177,6 +185,36 @@ class VafabMiljoCoordinator(DataUpdateCoordinator[VafabMiljoData]):
         self.invoice_notifier: Any = None
         self.reminders: Any = None  # reminders.VafabMiljoNotifier, set by __init__
         self._expiry_announced = False  # EVENT_LOGIN_EXPIRING once per login, not every refresh
+        # What the entry looked like when this coordinator was built, to tell a change that needs a reload
+        # (options, a new panel login) from our own write of the renewed session below.
+        self._options = dict(entry.options)
+        self._static_data = _without_session(entry.data)
+        self._saved_refresh = entry.data.get(CONF_MS_REFRESH)
+
+    def needs_reload(self) -> bool:
+        """Whether the entry changed in a way only a reload applies (not just our own session write)."""
+        return (
+            dict(self.entry.options) != self._options
+            or _without_session(self.entry.data) != self._static_data
+            or self.entry.data.get(CONF_MS_REFRESH) != self._saved_refresh  # a new login from the panel
+        )
+
+    @callback
+    def _persist_session(self) -> None:
+        """Write a renewed refresh cookie, its expiry and the access token to the entry, without a reload."""
+        ms = self.minasidor
+        data = self.entry.data
+        if ms is None or data.get(CONF_MS_REFRESH) != self._saved_refresh:
+            return  # a new login was saved meanwhile; the entry reloads with it
+        session = {
+            CONF_MS_REFRESH: ms.refresh_cookie,
+            CONF_MS_REFRESH_EXPIRES: ms.refresh_expires,
+            CONF_MS_ACCESS: ms.access_token,
+        }
+        if all(data.get(key) == value for key, value in session.items()):
+            return
+        self._saved_refresh = ms.refresh_cookie  # before the update: its listener asks needs_reload()
+        self.hass.config_entries.async_update_entry(self.entry, data={**data, **session})
 
     async def _async_update_data(self) -> VafabMiljoData:
         try:
@@ -214,6 +252,8 @@ class VafabMiljoCoordinator(DataUpdateCoordinator[VafabMiljoData]):
                 settings=settings,
                 login_expires=self.minasidor.refresh_expires,
             )
+        finally:
+            self._persist_session()  # a refresh may have renewed the cookie or token, even if the data call failed
         ir.async_delete_issue(self.hass, DOMAIN, bankid_issue_id(self.entry.entry_id))
         self._check_login_expiry()
         data.settings = settings
@@ -242,6 +282,7 @@ class VafabMiljoCoordinator(DataUpdateCoordinator[VafabMiljoData]):
         issue_id = expiring_issue_id(self.entry.entry_id)
         if expires - dt_util.utcnow().timestamp() > LOGIN_EXPIRY_WARNING_SECONDS:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            self._expiry_announced = False  # the login was renewed: warn again before it runs out
             return
         when = dt_util.as_local(dt_util.utc_from_timestamp(expires)).strftime("%Y-%m-%d %H:%M")
         ir.async_create_issue(
