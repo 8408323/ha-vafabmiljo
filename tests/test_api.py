@@ -12,6 +12,7 @@ from vafabmiljo.api import (
     API_BASE,
     VafabMiljoAuthError,
     VafabMiljoClient,
+    VafabMiljoConnectionError,
     VafabMiljoError,
     VafabMiljoTimeoutError,
 )
@@ -206,8 +207,12 @@ async def test_no_set_cookie_leaves_session_cookie_unset(client: VafabMiljoClien
 async def test_connection_error_raises_vafabmiljo_error(client: VafabMiljoClient):
     with aioresponses() as mocked:
         mocked.get(f"{API_BASE}/services/invoices", exception=ClientConnectionError())
-        with pytest.raises(VafabMiljoError):
+        with pytest.raises(VafabMiljoConnectionError):  # a VafabMiljoError the coordinator can tell is transient
             await client.get_invoices()
+        mocked.get(f"{API_BASE}/services/invoices", status=500)
+        with pytest.raises(VafabMiljoError) as err:
+            await client.get_invoices()
+        assert not isinstance(err.value, VafabMiljoConnectionError)
 
 
 async def test_list_next_pickup_ignores_non_list_response(client: VafabMiljoClient):

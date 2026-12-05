@@ -9,9 +9,9 @@ import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
-from vafabmiljo.api import VafabMiljoAuthError, VafabMiljoError
+from vafabmiljo.api import VafabMiljoAuthError, VafabMiljoConnectionError, VafabMiljoError
 from vafabmiljo.const import EVENT_LOGIN_EXPIRING
-from vafabmiljo.coordinator import VafabMiljoCoordinator, VafabMiljoData, _order_item
+from vafabmiljo.coordinator import MAX_STALE_PICKUP_POLLS, VafabMiljoCoordinator, VafabMiljoData, _order_item
 
 _BANKID_ISSUE = ("vafabmiljo", "bankid_expired_test_entry")
 _EXPIRING_ISSUE = ("vafabmiljo", "login_expiring_test_entry")
@@ -115,6 +115,36 @@ async def test_pickup_fetch_failure_raises_update_failed():
     client = _app_client()
     client.list_next_pickup.side_effect = VafabMiljoError("boom")
 
+    with pytest.raises(UpdateFailed):
+        await _make_coordinator(client)._async_update_data()
+
+
+async def test_a_network_error_keeps_the_previous_pickups_for_a_few_polls(caplog):
+    pickups = [{"address": "Testgatan 1", "bins": []}]
+    client = _app_client()
+    client.list_next_pickup.return_value = pickups
+    coordinator = _make_coordinator(client)
+    coordinator.data = await coordinator._async_update_data()
+
+    client.list_next_pickup.side_effect = VafabMiljoConnectionError("Failed to reach /next-pickup/list")
+    for _ in range(MAX_STALE_PICKUP_POLLS):
+        coordinator.data = await coordinator._async_update_data()
+        assert coordinator.data.pickups == pickups
+        assert coordinator.data.settings == {"garbage": True}  # the rest of the refresh still runs
+    assert "keeping the previous one" in caplog.text
+
+    with pytest.raises(UpdateFailed):  # a longer outage does show
+        await coordinator._async_update_data()
+
+    client.list_next_pickup.side_effect = None  # recovered: the budget starts over
+    coordinator.data = await coordinator._async_update_data()
+    client.list_next_pickup.side_effect = VafabMiljoConnectionError("again")
+    assert (await coordinator._async_update_data()).pickups == pickups
+
+
+async def test_a_network_error_on_the_first_refresh_fails_it():
+    client = _app_client()
+    client.list_next_pickup.side_effect = VafabMiljoConnectionError("down")
     with pytest.raises(UpdateFailed):
         await _make_coordinator(client)._async_update_data()
 

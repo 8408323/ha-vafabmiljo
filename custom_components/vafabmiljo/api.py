@@ -34,6 +34,10 @@ class VafabMiljoTimeoutError(VafabMiljoError):
     """A 202 'waiting' response never resolved within the poll budget."""
 
 
+class VafabMiljoConnectionError(VafabMiljoError):
+    """The backend couldn't be reached (DNS, timeout, connection reset): usually gone again by itself."""
+
+
 class VafabMiljoClient:
     """Talks to vafab.avfallsapp.se on behalf of one registered device."""
 
@@ -94,7 +98,7 @@ class VafabMiljoClient:
                     data = await resp.json(content_type=None)
                     self._remember_session_cookie(resp)
             except ClientError as err:
-                raise VafabMiljoError(f"Failed to reach {path}") from err
+                raise VafabMiljoConnectionError(f"Failed to reach {path}") from err
 
             # Right after BankID login the backend needs a moment to provision the
             # session; it answers 202 {"status": "waiting"} until it's ready.
